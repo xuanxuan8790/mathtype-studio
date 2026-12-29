@@ -1,0 +1,10 @@
+{
+  "name": "mathtype-rs",
+  "version": "1.4.0",
+  "source": "https://github.com/ouyangjiahong26/mathtype-rs/releases/download/v1.4.0/mathtype-rs-1.4.0-windows-x64.zip",
+  "zip_sha256": "25082929d4a3d976d74b5aa2a05a962a5ebe72af63a0242c2090c32b9689929a",
+  "installed_for": "sugar-mathtype-docx",
+  "portable": true,
+  "addins_installed": false,
+  "notes": "Checksum verified on 2026-12-11. Copied from the verified project-local portable package; no install.ps1 executed."
+}

@@ -1,0 +1,41 @@
+{
+  "version": "2026.12.29.1130",
+  "notes": "",
+  "files": [
+    {
+      "path": "scripts/convert_docx.py",
+      "sha256": "27f94f0186514ec90921443a52f533db3a57ffe023a13f8e537973d6b8be84a8",
+      "size": 11096
+    },
+    {
+      "path": "scripts/fit_equation_preview.py",
+      "sha256": "19ddbe0630e10343da2221b606abbc4bdf5849e03faebad9096b9cbae798b034",
+      "size": 3910
+    },
+    {
+      "path": "scripts/install_mathtype_rs.py",
+      "sha256": "f7120dc58fb4336b3bd429622a64f7a36c20bfb75978c496a5353767ff7dbe19",
+      "size": 3442
+    },
+    {
+      "path": "scripts/normalize_text_spaces.py",
+      "sha256": "9f267dce06c4d1fe41f4a8c69b545512723c454a7349781a0713fee8340757c6",
+      "size": 4253
+    },
+    {
+      "path": "scripts/render_and_check.py",
+      "sha256": "8c1b2b18f9ea32e69c95dab7b8e13323cf73cc2c9299547e6081c7a932365c85",
+      "size": 6214
+    },
+    {
+      "path": "scripts/scale_previews.py",
+      "sha256": "c7ef7956bbe8b1475735fc979e6df3b400271d5c5034eda4f2a538a02be028cd",
+      "size": 12765
+    },
+    {
+      "path": "scripts/verify_mathtype.py",
+      "sha256": "697ff09d33b3d643596ed6e37d7443c57c1521a00e55c4c5ed609e25649a13d3",
+      "size": 11292
+    }
+  ]
+}

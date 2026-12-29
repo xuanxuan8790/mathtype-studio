@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build signed installer
+        shell: powershell
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cargo tauri build
+      - name: Prepare release assets
+        shell: powershell
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart("v")
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis/*_x64-setup.exe" | Select-Object -First 1
+          $sig = "$($setup.FullName).sig"
+          $asset = "MathType.Studio_${ver}_x64-setup.exe"
+          Copy-Item $setup.FullName "dist/$asset" -Force
+          Copy-Item $sig "dist/$asset.sig" -Force
+          python scripts/make_latest_json.py `
+            --version $ver `
+            --sig "dist/$asset.sig" `
+            --out "dist/latest.json" `
+            --repo "${{ github.repository }}" `
+            --tag $tag `
+            --asset-name $asset
+          # Portable package
+          $portable = "dist/MathType-Studio-${ver}-portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          Copy-Item "src-tauri/target/release/mathtype-studio.exe" "$portable/MathType Studio.exe" -Force
+          Copy-Item "src-tauri/target/release/resources" "$portable/resources" -Recurse -Force
+          Copy-Item "examples" "$portable/examples" -Recurse -Force
+          Copy-Item "README.md" "$portable/README.md" -Force
+          Compress-Archive -Path "$portable/*" -DestinationPath "dist/MathType-Studio-${ver}-portable.zip" -Force
+      - name: Publish GitHub Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart("v")
+          gh release create $tag dist/MathType.Studio_${ver}_x64-setup.exe dist/MathType.Studio_${ver}_x64-setup.exe.sig dist/latest.json "dist/MathType-Studio-${ver}-portable.zip" --title "MathType Studio $tag" --notes "MathType Studio $ver release"
