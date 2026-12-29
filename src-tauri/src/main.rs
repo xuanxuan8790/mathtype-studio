@@ -488,7 +488,7 @@ fn detect_pdf_clis() -> Vec<(String, String)> {
     if Path::new(r"E:\software\mineru\run_mineru.cmd").is_file() {
         found.push((
             "mineru-local".to_string(),
-            "cmd /c \"E:\\software\\mineru\\run_mineru.cmd\" \"{input}\" \"{outputDir}\"".to_string(),
+            "cmd /c call \"E:\\software\\mineru\\run_mineru.cmd\" \"{input}\" \"{outputDir}\"".to_string(),
         ));
     }
     found
@@ -631,20 +631,38 @@ fn run_process_str(
     let app_out = app.clone();
     let app_err = app.clone();
     let out_thread = std::thread::spawn(move || {
-        let reader = BufReader::new(stdout);
+        let mut reader = BufReader::new(stdout);
         let mut lines = Vec::new();
-        for line in reader.lines().map_while(Result::ok) {
-            emit_log(&app_out, "info", line.clone());
-            lines.push(line);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let text = String::from_utf8_lossy(&buf);
+                    let line = text.trim_end_matches(&['\r', '\n'][..]).to_string();
+                    emit_log(&app_out, "info", line.clone());
+                    lines.push(line);
+                }
+            }
         }
         lines
     });
     let err_thread = std::thread::spawn(move || {
-        let reader = BufReader::new(stderr);
+        let mut reader = BufReader::new(stderr);
         let mut lines = Vec::new();
-        for line in reader.lines().map_while(Result::ok) {
-            emit_log(&app_err, "error", line.clone());
-            lines.push(line);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let text = String::from_utf8_lossy(&buf);
+                    let line = text.trim_end_matches(&['\r', '\n'][..]).to_string();
+                    emit_log(&app_err, "error", line.clone());
+                    lines.push(line);
+                }
+            }
         }
         lines
     });
@@ -1060,6 +1078,47 @@ fn split_command_line(input: &str) -> Vec<String> {
     args
 }
 
+fn rewrite_html_img_dims(html: &str) -> String {
+    // Pandoc's Markdown→HTML writer turns image {width=..in height=..in} into
+    // style="width:..in;height:..in", but its HTML→DOCX reader ignores CSS style.
+    // Convert those style dimensions into HTML width/height pixel attributes.
+    let needle = "style=\"";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(pos) = rest.find(needle) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + needle.len()..];
+        if let Some(end_q) = after.find('"') {
+            let style_body = &after[..end_q];
+            let mut w_in: Option<f64> = None;
+            let mut h_in: Option<f64> = None;
+            for part in style_body.split(';') {
+                let part = part.trim();
+                if let Some(v) = part.strip_prefix("width:") {
+                    if let Some(num) = v.strip_suffix("in") {
+                        w_in = num.trim().parse().ok();
+                    }
+                } else if let Some(v) = part.strip_prefix("height:") {
+                    if let Some(num) = v.strip_suffix("in") {
+                        h_in = num.trim().parse().ok();
+                    }
+                }
+            }
+            if let (Some(w), Some(h)) = (w_in, h_in) {
+                let w_px = (w * 96.0).round() as i64;
+                let h_px = (h * 96.0).round() as i64;
+                out.push_str(&format!("width=\"{}\" height=\"{}\"", w_px, h_px));
+                rest = &after[end_q + 1..];
+                continue;
+            }
+        }
+        out.push_str(needle);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn convert_pdf(ctx: &Ctx, pdf_path: &Path, final_output: &Path) -> Result<Value, String> {
     let template = if !ctx.pdf_command.trim().is_empty() {
         ctx.pdf_command.trim().to_string()
@@ -1126,14 +1185,70 @@ fn convert_pdf(ctx: &Ctx, pdf_path: &Path, final_output: &Path) -> Result<Value,
             .ok_or_else(|| "PDF 前端输出 Markdown，但未找到 Pandoc，无法转为 DOCX".to_string())?;
         let omml_docx = ctx.work.join("pdf_omml.docx");
         let md_dir = md.parent().unwrap_or(&frontend_dir);
-        let args = vec![
+        let resource_path = format!("{};{}", md_dir.to_string_lossy(), frontend_dir.to_string_lossy());
+        let cleaned_md = ctx.work.join("pdf_cleaned.md");
+        let sanitize_args = vec![
             md.to_string_lossy().to_string(),
-            "-o".to_string(),
-            omml_docx.to_string_lossy().to_string(),
-            "--resource-path".to_string(),
-            format!("{};{}", md_dir.to_string_lossy(), frontend_dir.to_string_lossy()),
+            cleaned_md.to_string_lossy().to_string(),
         ];
-        run_process(&ctx.app, pandoc, &args, None)?;
+        let md_for_pandoc = match run_python_script(ctx, "sanitize_mineru_md.py", &sanitize_args, None) {
+            Ok(_) if cleaned_md.is_file() => cleaned_md.clone(),
+            Ok(_) => md.to_path_buf(),
+            Err(err) => {
+                emit_log(
+                    &ctx.app,
+                    "warn",
+                    format!("Markdown 公式预处理跳过（{err}），直接使用原始 Markdown"),
+                );
+                md.to_path_buf()
+            }
+        };
+        let md_text = fs::read_to_string(&md_for_pandoc).unwrap_or_default();
+        if md_text.to_ascii_lowercase().contains("<table") {
+            emit_log(
+                &ctx.app,
+                "info",
+                "检测到 HTML 表格，使用 Markdown→HTML→DOCX 两段转换以保留表格与公式",
+            );
+            let mid_html = ctx.work.join("pdf_mid.html");
+            let args = vec![
+                md_for_pandoc.to_string_lossy().to_string(),
+                "-f".to_string(),
+                "markdown".to_string(),
+                "-t".to_string(),
+                "html5".to_string(),
+                "--mathml".to_string(),
+                "-s".to_string(),
+                "--resource-path".to_string(),
+                resource_path.clone(),
+                "-o".to_string(),
+                mid_html.to_string_lossy().to_string(),
+            ];
+            run_process(&ctx.app, pandoc, &args, None)?;
+            let mid_text = fs::read_to_string(&mid_html).unwrap_or_default();
+            let fixed_html = ctx.work.join("pdf_mid_fixed.html");
+            fs::write(&fixed_html, rewrite_html_img_dims(&mid_text))
+                .map_err(|e| format!("无法写入中间 HTML: {e}"))?;
+            let args2 = vec![
+                fixed_html.to_string_lossy().to_string(),
+                "-f".to_string(),
+                "html".to_string(),
+                "-o".to_string(),
+                omml_docx.to_string_lossy().to_string(),
+                "--resource-path".to_string(),
+                resource_path,
+            ];
+            run_process(&ctx.app, pandoc, &args2, None)?;
+        } else {
+            let args = vec![
+                md_for_pandoc.to_string_lossy().to_string(),
+                "-o".to_string(),
+                omml_docx.to_string_lossy().to_string(),
+                "--resource-path".to_string(),
+                resource_path,
+            ];
+            run_process(&ctx.app, pandoc, &args, None)?;
+        }
         convert_docx_source(ctx, &omml_docx, final_output, "pdf-md")?
     } else {
         return Err(

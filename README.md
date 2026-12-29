@@ -13,7 +13,7 @@
   - 反向导出 LaTeX 校验可读性
   - 可选 Word 打开并导出 PDF 检查版面
 - LaTeX `.tex` / `.zip`：通过 `mathtype-rs docx` 直接生成 MathType 嵌入对象（可选 `school-thesis` 样张版式）
-- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路
+- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路；Markdown 输出会先清洗 MinerU 常见不可解析 LaTeX（移除 `\tag{n}`、拆掉包裹希腊字母的 `\textit{...}`），含 HTML 表格时自动走 `Markdown→HTML(MathML)→DOCX` 两段转换，保留表格与公式；本机若存在 `E:\software\mineru\run_mineru.cmd` 会自动识别为 `mineru-local`
 
 ## 运行环境
 
@@ -51,13 +51,15 @@ Rust/Cargo 若未加入 PATH，可临时把 `%USERPROFILE%\.cargo\bin` 加入 PA
 mineru -p "{input}" -o "{outputDir}"
 ```
 
-应用会自动检测 `mineru`、`magic-pdf`、`marker_single`、`docling`。若本机没有安装任何 PDF 解析前端，可在设置里填你常用的 CLI 或 API 包装脚本；没有 PDF 前端时建议先将 PDF 转成 LaTeX / DOCX 再拖入。
+应用会自动检测 `mineru`、`magic-pdf`、`marker_single`、`docling`，以及本地 MinerU 包装脚本 `E:\software\mineru\run_mineru.cmd`（`mineru-local`）。若本机没有安装任何 PDF 解析前端，可在设置里填你常用的 CLI 或 API 包装脚本；没有 PDF 前端时建议先将 PDF 转成 LaTeX / DOCX 再拖入。
+
+本地 MinerU 离线模型位于 `E:\software\mineru\models`，配置见 `E:\software\mineru\mineru.json`（`model-source=local`），运行脚本会自动设置 `MINERU_TOOLS_CONFIG_JSON` 和 `MINERU_MODEL_SOURCE=local`。
 
 ## GitHub 自动更新与发版（v0.2.0+）
 
 软件内置两层更新，均通过公开 GitHub 仓库完成，不需要每次手动下载安装包：
 
-1. **脚本热更新（秒级生效，不重装）**：仓库 `runtime/scripts/*.py` 或 `runtime/bin/mathtype-rs.exe` 更新后，GitHub Action 自动生成 `updates/runtime-manifest.json`；软件内点“更新脚本”即可下载校验并替换到 `%APPDATA%\com.sugar.mathtype-studio\runtime\`，下次转换立即使用新脚本。
+1. **脚本热更新（秒级生效，不重装）**：仓库 `runtime/scripts/*.py` 或 `runtime/bin/mathtype-rs.exe` 更新后，GitHub Action 自动生成 `updates/runtime-manifest.json`；软件内点“更新脚本”即可下载校验并替换到 `%APPDATA%\MathTypeStudio\runtime\`（兼容旧目录 `%APPDATA%\com.sugar.mathtype-studio\runtime\`），下次转换立即使用新脚本。
 2. **桌面程序更新（自动下载安装并重启）**：打 tag 发布后，GitHub Action 构建签名安装包、上传 Release 并生成 `latest.json`；软件内点“下载并安装更新”即可自动升级。
 
 ### 一次性初始化（只需做一次）
