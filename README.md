@@ -13,7 +13,7 @@
   - 反向导出 LaTeX 校验可读性
   - 可选 Word 打开并导出 PDF 检查版面
 - LaTeX `.tex` / `.zip`：通过 `mathtype-rs docx` 直接生成 MathType 嵌入对象（可选 `school-thesis` 样张版式）
-- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路；Markdown 输出会优先按 **期刊双栏版式**重建 Word（原页面尺寸、双栏 + 通栏图表切换、页眉页脚与期刊页码偏移、宋体/Times New Roman、标题/作者/摘要样式、居中公式与右对齐编号 `(1)…`、三线表、多子图排版、按原位置限宽插图），随后清除 MinerU 常见不可解析 LaTeX（移除 `\tag{n}`、拆掉包裹希腊字母的 `\textit{...}`）并转为 MathType OLE；本机若存在 `E:\software\mineru\run_mineru.cmd` 会自动识别为 `mineru-local`
+- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路；Markdown 输出会优先按 **期刊双栏版式**重建 Word（按原 PDF 页面尺寸/页边距/正文与行距自适应重建，双栏 + 通栏图表切换、页眉页脚与期刊页码偏移、宋体/Times New Roman、标题/作者/摘要样式、居中公式与右对齐编号 `(1)…`、三线表、多子图排版、HTML 上下标、按原位置限宽插图，并清空文档作者元数据），随后清除 MinerU 常见不可解析 LaTeX（移除 `\tag{n}`、`\cfrac`→`\frac`、`\itOmega`→`\Omega`、`\varOmega`→`\Omega`、`{\cal H}`→`\mathcal{H}`、拆掉包裹希腊字母的 `\textit{...}`）并转为 MathType OLE；2 栏文档中过宽公式预览会按栏宽自动缩放；本机若存在 `E:\software\mineru\run_mineru.cmd` 会自动识别为 `mineru-local`
 
 ## 运行环境
 

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import copy
+import html
 import json
 import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -280,17 +282,108 @@ class JournalBuilder:
                 d.close()
             except Exception:
                 pass
-        # layout metrics (pt)
-        self.margin_lr = 46.0
+        # layout metrics (pt), refined from the source PDF when available
+        self.margin_l = 46.0
+        self.margin_r = 46.0
         self.margin_top = 72.0
         self.margin_bottom = 56.0
-        self.col_gap = 13.0
-        self.text_w = self.page_w - 2 * self.margin_lr
+        self.col_gap = 14.0
+        self.body_size = 9.5
+        self.line_spacing = 14.8
+        self.title_zh_size = 18.0
+        self.header_size = 8.0
+        self.header_distance = 28.0
+        self._detect_pdf_style()
+        self.margin_lr = (self.margin_l + self.margin_r) / 2.0
+        self.text_w = self.page_w - self.margin_l - self.margin_r
         self.col_w = (self.text_w - self.col_gap) / 2.0
+
+        body = self.body_size
+        self.front_zh_auth_size = round(body + 1.0, 1)
+        self.front_zh_aff_size = max(8.0, round(body - 1.5, 1))
+        self.front_zh_small_size = max(8.0, round(body - 1.5, 1))
+        self.front_en_auth_size = max(9.0, round(body - 1.0, 1))
+        self.front_en_small_size = max(7.5, round(body - 2.0, 1))
+        self.heading_sizes = {
+            1: round(body + 1.0, 1),
+            2: round(body + 0.5, 1),
+            3: round(body, 1),
+        }
+        self.ref_size = max(8.0, round(body - 1.5, 1))
+        self.caption_size = max(7.5, round(body - 1.5, 1))
+        self.subcap_size = max(7.0, round(body - 2.0, 1))
+        self.table_size = max(7.5, round(body - 1.5, 1))
 
         self.formulas = []  # unique sanitized tex strings
         self._formula_set = set()
         self.model = []     # layout operations
+
+    def _detect_pdf_style(self):
+        if not self.pdf_path or not self.pdf_path.is_file():
+            return
+        try:
+            import fitz
+            import statistics
+            d = fitz.open(str(self.pdf_path))
+            self.page_w, self.page_h = d[0].rect.width, d[0].rect.height
+            sizes = {}
+            pitches = {}
+            lefts, rights, tops = [], [], []
+            title_sizes = []
+            for pi in range(min(d.page_count, 6)):
+                pg = d[pi]
+                lines = []
+                xs0, xs1 = [], []
+                for b in pg.get_text("dict")["blocks"]:
+                    if b.get("type") != 0:
+                        continue
+                    for l in b.get("lines", []):
+                        x0, y0, x1, y1 = l["bbox"]
+                        if pi == 0 and y0 < 230:
+                            for s in l.get("spans", []):
+                                if len((s.get("text") or "").strip()) >= 4:
+                                    title_sizes.append(round(s.get("size", 0), 1))
+                        if y0 < 72 or y1 > self.page_h - 45 or (x1 - x0) < 30:
+                            continue
+                        for s in l.get("spans", []):
+                            txt = (s.get("text") or "").strip()
+                            if not txt:
+                                continue
+                            sz = round(s.get("size", 0), 1)
+                            if 8.0 <= sz <= 12.0:
+                                sizes[sz] = sizes.get(sz, 0) + len(txt)
+                        lines.append(y0)
+                        xs0.append(x0)
+                        xs1.append(x1)
+                if lines:
+                    lines.sort()
+                    for a, b_ in zip(lines, lines[1:]):
+                        dl = round(b_ - a, 1)
+                        if 8.5 < dl < 25:
+                            pitches[dl] = pitches.get(dl, 0) + 1
+                    lefts.append(min(xs0))
+                    rights.append(self.page_w - max(xs1))
+                    if pi >= 1:
+                        tops.append(lines[0])
+            d.close()
+            if sizes:
+                mode_sz = max(sizes.items(), key=lambda kv: kv[1])[0]
+                self.body_size = min(12.0, max(8.5, round(mode_sz * 2) / 2.0))
+            if pitches:
+                mode_pitch = max(pitches.items(), key=lambda kv: kv[1])[0]
+                self.line_spacing = min(self.body_size * 1.9, max(self.body_size * 1.3, mode_pitch))
+            if lefts and rights:
+                self.margin_l = min(90.0, max(35.0, float(statistics.median(lefts))))
+                self.margin_r = min(90.0, max(35.0, float(statistics.median(rights))))
+            if tops:
+                top_y = float(statistics.median(tops))
+                self.margin_top = min(110.0, max(50.0, top_y - 4.0))
+                self.header_distance = max(24.0, self.margin_top - 44.0)
+            valid_titles = [t for t in title_sizes if 14.0 <= t <= 24.0]
+            if valid_titles:
+                self.title_zh_size = round(max(valid_titles) * 2) / 2.0
+        except Exception:
+            pass
 
     # ---------- model helpers ----------
     def reg_formula(self, tex: str) -> str:
@@ -395,18 +488,47 @@ class JournalBuilder:
         h1_indices = [idx for idx, b in enumerate(blocks) if b["kind"] == "h1"]
         front_end = -1
         if len(h1_indices) >= 2:
-            for idx in range(h1_indices[1] + 1, len(blocks)):
+            second_h1 = h1_indices[1]
+            for idx in range(second_h1 + 1, len(blocks)):
                 b = blocks[idx]
+                if b["kind"] == "h2":
+                    break
                 if b["kind"] == "para" and re.match(r"^(?:Citation|引用格式)\b", b["text"].strip()):
                     front_end = idx
-                    # include following DOI block if present
-                    if idx + 1 < len(blocks) and blocks[idx + 1]["kind"] == "para" and blocks[idx + 1]["text"].strip().startswith("DOI"):
+                    if (
+                        idx + 1 < len(blocks)
+                        and blocks[idx + 1]["kind"] == "para"
+                        and blocks[idx + 1]["text"].strip().startswith("DOI")
+                    ):
                         front_end = idx + 1
                     break
-        if front_end < 0 and h1_indices:
-            front_end = h1_indices[-1]
-        front_blocks = blocks[:front_end + 1]
-        rest = blocks[front_end + 1:]
+            if front_end < 0:
+                # No explicit citation block: include front-like paragraphs after the
+                # English title until the first body heading or long Chinese prose.
+                front_end = second_h1
+                for idx in range(second_h1 + 1, len(blocks)):
+                    b = blocks[idx]
+                    if b["kind"] != "para":
+                        break
+                    t = clean_para_text(b["text"])
+                    if re.match(
+                        r"^(?:摘\s*要|关键词|引用格式|DOI|Abstract|Key\s*words|Citation)\b",
+                        t,
+                        re.I,
+                    ):
+                        front_end = idx
+                        continue
+                    if t.startswith(("(", "（")):
+                        front_end = idx
+                        continue
+                    if not CJK_RE.search(t) and len(t) < 500:
+                        front_end = idx
+                        continue
+                    break
+        elif len(h1_indices) == 1:
+            front_end = h1_indices[0]
+        front_blocks = blocks[: front_end + 1]
+        rest = blocks[front_end + 1 :]
 
         # merge broken paragraph continuations in body
         merged = []
@@ -483,7 +605,7 @@ class JournalBuilder:
                 if saw_en_title:
                     if re.match(r"^Abstract\b", t):
                         self.add_para("front_en_abs", t)
-                    elif re.match(r"^Key words\b", t):
+                    elif re.match(r"^Key\s*words\b", t, re.I):
                         self.add_para("front_en_kw", t)
                     elif re.match(r"^Citation\b", t):
                         self.add_para("front_en_cit", t)
@@ -492,15 +614,14 @@ class JournalBuilder:
                     else:
                         self.add_para("front_en_auth", t)
                 else:
-                    if t.startswith(("摘要", "关键词", "引用格式", "DOI")):
-                        if t.startswith("摘要"):
-                            self.add_para("front_zh_abs", t)
-                        elif t.startswith("关键词"):
-                            self.add_para("front_zh_kw", t)
-                        elif t.startswith("引用格式"):
-                            self.add_para("front_zh_cit", t)
-                        else:
-                            self.add_para("front_zh_doi", t)
+                    if re.match(r"^摘\s*要", t):
+                        self.add_para("front_zh_abs", t)
+                    elif t.startswith("关键词"):
+                        self.add_para("front_zh_kw", t)
+                    elif t.startswith("引用格式"):
+                        self.add_para("front_zh_cit", t)
+                    elif t.startswith("DOI"):
+                        self.add_para("front_zh_doi", t)
                     elif t.startswith(("(", "（")):
                         self.add_para("front_zh_aff", t)
                     else:
@@ -515,7 +636,7 @@ class JournalBuilder:
             if k == "h2":
                 title = b["text"].strip()
                 lvl = 1
-                m = re.match(r"^(\d+(?:\.\d+)*)\s+", title)
+                m = re.match(r"^(\d+(?:\.\d+)*)\.?\s*(?=\S)", title)
                 if m:
                     lvl = min(len(m.group(1).split(".")), 3)
                 self.add_para(f"heading{lvl}", title)
@@ -654,7 +775,17 @@ class JournalBuilder:
             idx = int(mm.group(1))
             math = p.find(".//m:oMath", ns)
             if math is not None:
-                omml[idx] = etree.tostring(math, encoding="unicode")
+                raw_xml = etree.tostring(math, encoding="unicode")
+                # MTEF is 16-bit; replace supplementary-plane alphanumeric math glyphs
+                # (e.g. matematical italic Greek from \varOmega) with BMP equivalents.
+                norm_chars = []
+                for ch in raw_xml:
+                    o = ord(ch)
+                    if o > 0xFFFF or 0x1D400 <= o <= 0x1D7FF:
+                        norm_chars.append(unicodedata.normalize("NFKC", ch))
+                    else:
+                        norm_chars.append(ch)
+                omml[idx] = "".join(norm_chars)
         if len(omml) != len(self.formulas):
             missing = [i for i in range(len(self.formulas)) if i not in omml]
             raise RuntimeError(f"OMML missing for {len(missing)} formulas: {missing[:10]}")
@@ -664,6 +795,17 @@ class JournalBuilder:
     def render(self, out_path: Path, omml_map):
         self._formula_cursor = 0
         doc = Document()
+        # Avoid python-docx default author metadata leaking into the output file.
+        try:
+            doc.core_properties.author = ""
+            doc.core_properties.last_modified_by = ""
+            doc.core_properties.comments = ""
+            doc.core_properties.category = ""
+            doc.core_properties.keywords = ""
+            if self.meta.get("title_zh"):
+                doc.core_properties.title = self.meta["title_zh"]
+        except Exception:
+            pass
         # normal style
         st = doc.styles["Normal"]
         st.font.name = "Times New Roman"
@@ -727,11 +869,11 @@ class JournalBuilder:
     def setup_section(self, section, cols: int, first: bool = False):
         section.page_width = Pt(self.page_w)
         section.page_height = Pt(self.page_h)
-        section.left_margin = Pt(self.margin_lr)
-        section.right_margin = Pt(self.margin_lr)
+        section.left_margin = Pt(self.margin_l)
+        section.right_margin = Pt(self.margin_r)
         section.top_margin = Pt(self.margin_top)
         section.bottom_margin = Pt(self.margin_bottom)
-        section.header_distance = Pt(28)
+        section.header_distance = Pt(self.header_distance)
         section.footer_distance = Pt(24)
         sectPr = section._sectPr
         # remove existing cols and add
@@ -799,26 +941,29 @@ class JournalBuilder:
         self._add_bottom_border(p, 4)
 
         # first page header: journal masthead left + page number right
+        # (only when publication metadata exists; drafts keep an empty first-page header)
         fh = section.first_page_header
         fh.is_linked_to_previous = False
         fp = fh.paragraphs[0]
         fp.text = ""
-        fp.paragraph_format.tab_stops.add_tab_stop(Pt(self.text_w), WD_TAB_ALIGNMENT.RIGHT)
-        fp.paragraph_format.space_after = Pt(0)
-        fp.paragraph_format.line_spacing = Pt(11)
-        journal = meta.get("journal") or "指挥与控制学报"
-        info = journal
-        if meta.get("year"):
-            info += f"　{meta['year']}年"
-        if meta.get("vol"):
-            info += f"　第{meta['vol']}卷"
-        if meta.get("issue"):
-            info += f"　第{meta['issue']}期"
-        r = fp.add_run(info)
-        set_run_font(r, 8.0)
-        tab_run = fp.add_run(); tab_run._r.append(OxmlElement("w:tab"))
-        self._add_page_field(fp, 8.0)
-        self._add_bottom_border(fp, 4)
+        if meta.get("year") or meta.get("vol"):
+            fp.paragraph_format.tab_stops.add_tab_stop(Pt(self.text_w), WD_TAB_ALIGNMENT.RIGHT)
+            fp.paragraph_format.space_after = Pt(0)
+            fp.paragraph_format.line_spacing = Pt(11)
+            journal = meta.get("journal") or ""
+            info = journal
+            if meta.get("year"):
+                info += f"　{meta['year']}年"
+            if meta.get("vol"):
+                info += f"　第{meta['vol']}卷"
+            if meta.get("issue"):
+                info += f"　第{meta['issue']}期"
+            r = fp.add_run(info)
+            set_run_font(r, 8.0)
+            tab_run = fp.add_run()
+            tab_run._r.append(OxmlElement("w:tab"))
+            self._add_page_field(fp, 8.0)
+            self._add_bottom_border(fp, 4)
 
         # footers empty
         ff = section.first_page_footer
@@ -840,13 +985,37 @@ class JournalBuilder:
             raise RuntimeError(f"OMML index {idx} missing")
         return etree.fromstring(raw.encode("utf-8"))
 
+    def _add_text_runs(self, paragraph, text: str, size: float, bold: bool, chinese: str, latin: str):
+        tokens = re.split(r"(<sup>.*?</sup>|<sub>.*?</sub>)", text, flags=re.S | re.I)
+        for tok in tokens:
+            if not tok:
+                continue
+            sup = sub = False
+            low = tok.lower()
+            if low.startswith("<sup>") and low.endswith("</sup>"):
+                inner = tok[5:-6]
+                sup = True
+            elif low.startswith("<sub>") and low.endswith("</sub>"):
+                inner = tok[5:-6]
+                sub = True
+            else:
+                inner = re.sub(r"<[^>]+>", "", tok)
+            inner = html.unescape(inner)
+            if not inner:
+                continue
+            r = paragraph.add_run(inner)
+            set_run_font(r, size, bold=bold, chinese=chinese, latin=latin)
+            if sup:
+                r.font.superscript = True
+            if sub:
+                r.font.subscript = True
+
     def add_segments(self, paragraph, segments, size=9.0, bold=False, chinese="宋体", latin="Times New Roman"):
         for seg in segments:
             if seg[0] == "text":
                 txt = seg[1]
                 if txt:
-                    r = paragraph.add_run(txt)
-                    set_run_font(r, size, bold=bold, chinese=chinese, latin=latin)
+                    self._add_text_runs(paragraph, txt, size, bold, chinese, latin)
             else:
                 raw = self._omml_map.get(seg[1])
                 if raw is None:
@@ -865,74 +1034,68 @@ class JournalBuilder:
 
         if style == "title_zh":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pf.space_before = Pt(4); pf.space_after = Pt(4); pf.line_spacing = Pt(24)
-            self.add_segments(p, segs, size=18.0, bold=True, chinese="宋体")
+            pf.space_before = Pt(4); pf.space_after = Pt(4); pf.line_spacing = Pt(round(self.title_zh_size * 1.35, 1))
+            self.add_segments(p, segs, size=self.title_zh_size, bold=True, chinese="宋体")
         elif style == "title_en":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             pf.space_before = Pt(6); pf.space_after = Pt(2); pf.line_spacing = Pt(15)
-            self.add_segments(p, segs, size=11.5, bold=True, chinese="Times New Roman", latin="Times New Roman")
+            self.add_segments(p, segs, size=12.0, bold=True, chinese="Times New Roman", latin="Times New Roman")
         elif style == "front_zh_auth":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pf.space_before = Pt(2); pf.space_after = Pt(2); pf.line_spacing = Pt(14)
-            self.add_segments(p, segs, size=10.5)
+            pf.space_before = Pt(2); pf.space_after = Pt(2); pf.line_spacing = Pt(round(self.front_zh_auth_size * 1.3, 1))
+            self.add_segments(p, segs, size=self.front_zh_auth_size)
         elif style == "front_zh_aff":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pf.space_after = Pt(3); pf.line_spacing = Pt(11)
-            self.add_segments(p, segs, size=8.0)
+            pf.space_after = Pt(3); pf.line_spacing = Pt(max(10.0, round(self.front_zh_aff_size * 1.35, 1)))
+            self.add_segments(p, segs, size=self.front_zh_aff_size)
         elif style in ("front_zh_abs", "front_zh_kw", "front_zh_cit", "front_zh_doi"):
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            pf.line_spacing = Pt(11); pf.space_after = Pt(2)
-            self.add_segments(p, segs, size=8.0)
+            pf.line_spacing = Pt(max(10.5, round(self.body_size * 1.18, 1))); pf.space_after = Pt(2)
+            self.add_segments(p, segs, size=self.front_zh_small_size)
         elif style == "front_en_auth":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pf.space_before = Pt(2); pf.space_after = Pt(1); pf.line_spacing = Pt(12)
-            self.add_segments(p, segs, size=9.0, chinese="Times New Roman")
+            pf.space_before = Pt(2); pf.space_after = Pt(1); pf.line_spacing = Pt(max(11.0, round(self.front_en_auth_size * 1.3, 1)))
+            self.add_segments(p, segs, size=self.front_en_auth_size, chinese="Times New Roman")
         elif style == "front_en_aff":
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pf.space_after = Pt(3); pf.line_spacing = Pt(10.5)
-            self.add_segments(p, segs, size=7.5, chinese="Times New Roman")
+            pf.space_after = Pt(3); pf.line_spacing = Pt(max(9.5, round(self.front_en_small_size * 1.35, 1)))
+            self.add_segments(p, segs, size=self.front_en_small_size, chinese="Times New Roman")
         elif style in ("front_en_abs", "front_en_kw", "front_en_cit"):
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            pf.line_spacing = Pt(10.5); pf.space_after = Pt(2)
-            self.add_segments(p, segs, size=7.5, chinese="Times New Roman")
-        elif style == "heading1":
+            pf.line_spacing = Pt(max(10.0, round(self.body_size * 1.12, 1))); pf.space_after = Pt(2)
+            self.add_segments(p, segs, size=self.front_en_small_size, chinese="Times New Roman")
+        elif style.startswith("heading"):
+            lvl = int(style[-1]) if style[-1].isdigit() else 1
+            hsize = self.heading_sizes.get(lvl, self.body_size)
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            pf.space_before = Pt(7); pf.space_after = Pt(3); pf.line_spacing = Pt(15)
+            pf.space_before = Pt({1: 7, 2: 5, 3: 4}.get(lvl, 4))
+            pf.space_after = Pt({1: 3, 2: 2, 3: 1}.get(lvl, 1))
+            pf.line_spacing = Pt(round(self.line_spacing, 1))
             pf.keep_with_next = True
-            self.add_segments(p, segs, size=10.5, bold=True)
-        elif style == "heading2":
-            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            pf.space_before = Pt(5); pf.space_after = Pt(2); pf.line_spacing = Pt(14.8)
-            pf.keep_with_next = True
-            self.add_segments(p, segs, size=9.5, bold=True)
-        elif style == "heading3":
-            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            pf.space_before = Pt(4); pf.space_after = Pt(1); pf.line_spacing = Pt(14.5)
-            pf.keep_with_next = True
-            self.add_segments(p, segs, size=9.0, bold=True)
+            self.add_segments(p, segs, size=hsize, bold=True)
         elif style == "display_eq":
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
             pf.space_before = Pt(3); pf.space_after = Pt(3); pf.line_spacing = 1.0
             pf.tab_stops.add_tab_stop(Pt(self.col_w / 2.0), WD_TAB_ALIGNMENT.CENTER)
             pf.tab_stops.add_tab_stop(Pt(self.col_w), WD_TAB_ALIGNMENT.RIGHT)
             tab1 = p.add_run(); tab1._r.append(OxmlElement("w:tab"))
-            self.add_segments(p, segs, size=9.0)
+            self.add_segments(p, segs, size=self.body_size)
             tag = item.get("tag")
             if tag:
                 tab2 = p.add_run(); tab2._r.append(OxmlElement("w:tab"))
                 r = p.add_run(f"({tag})")
-                set_run_font(r, 9.0)
+                set_run_font(r, self.body_size)
         elif style == "ref":
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            pf.space_after = Pt(1); pf.line_spacing = Pt(11)
+            pf.space_after = Pt(1); pf.line_spacing = Pt(max(11.0, round(self.body_size * 1.15, 1)))
             pf.left_indent = Pt(14); pf.first_line_indent = Pt(-14)
-            self.add_segments(p, segs, size=8.0)
+            self.add_segments(p, segs, size=self.ref_size)
         else:  # body
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            pf.line_spacing = Pt(14.8)
-            pf.first_line_indent = Pt(18)
+            pf.line_spacing = Pt(self.line_spacing)
+            pf.first_line_indent = Pt(self.body_size * 2.0)
             pf.space_after = Pt(0)
-            self.add_segments(p, segs, size=9.0)
+            self.add_segments(p, segs, size=self.body_size)
 
     def add_caption(self, doc, text: str, max_w_pt: float, segments=None):
         p = doc.add_paragraph()
@@ -941,7 +1104,7 @@ class JournalBuilder:
         pf.space_before = Pt(1); pf.space_after = Pt(4); pf.line_spacing = 1.0
         segs = segments if segments is not None else self.text_segments(text)
         is_en = not bool(CJK_RE.search(text))
-        r_size = 8.0
+        r_size = self.caption_size
         self.add_segments(p, segs, size=r_size, chinese=("Times New Roman" if is_en else "宋体"))
 
     def add_subcaption(self, doc, text: str, segments=None):
@@ -952,7 +1115,7 @@ class JournalBuilder:
         pf = p.paragraph_format
         pf.space_before = Pt(0); pf.space_after = Pt(1); pf.line_spacing = 1.0
         segs = segments if segments is not None else self.text_segments(text)
-        self.add_segments(p, segs, size=7.5, chinese="宋体")
+        self.add_segments(p, segs, size=self.subcap_size, chinese="宋体")
 
     def insert_image_paragraph(self, doc, path: Path, w_pt: float, h_pt: float):
         p = doc.add_paragraph()
@@ -1064,7 +1227,7 @@ class JournalBuilder:
                         p1.paragraph_format.space_before = Pt(0)
                         p1.paragraph_format.space_after = Pt(1)
                         p1.paragraph_format.line_spacing = Pt(10)
-                        self.add_segments(p1, panel["sub_segments"], size=7.0)
+                        self.add_segments(p1, panel["sub_segments"], size=self.subcap_size)
 
         # set grid widths
         cell_w = avail_w / ncols
@@ -1150,7 +1313,7 @@ class JournalBuilder:
         self._set_table_borders(table, top=True, bottom=True, header=True, sz=8)
         col_w = avail_w / ncols
         self._set_table_total_width(table, avail_w)
-        font_sz = 7.5 if ncols >= 6 else 8.0
+        font_sz = self.table_size if ncols < 6 else max(7.5, round(self.table_size - 0.5, 1))
         for r_idx in range(nrows):
             for c_idx in range(ncols):
                 slot = grid[r_idx][c_idx]

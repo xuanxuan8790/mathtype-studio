@@ -11,6 +11,16 @@ _WRAP_COMMANDS = (
     "mathrm", "mathbf", "mathit", "mathsf", "mathtt", "mathcal",
 )
 
+_GREEK_CAPS = (
+    "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta",
+    "Iota", "Kappa", "Lambda", "Mu", "Nu", "Xi", "Omicron", "Pi", "Rho",
+    "Sigma", "Tau", "Upsilon", "Phi", "Chi", "Psi", "Omega",
+)
+_IT_GREEK_RE = re.compile(r"\\(?:it|bf|rm)(" + "|".join(_GREEK_CAPS) + r")\b")
+_VAR_CAP_RE = re.compile(r"\\var(" + "|".join(n for n in _GREEK_CAPS if n not in ("Epsilon", "Omicron")) + r")\b")
+_CAL_BRACE_RE = re.compile(r"\{\s*\\cal\s+([A-Za-z])\s*\}")
+_CAL_RE = re.compile(r"\\cal\s+([A-Za-z])")
+
 # Page-safe maximum image display size (A4 with 1in margins: content ~6.27in x 9.69in).
 MAX_IMG_W_PT = 5.6 * 72
 MAX_IMG_H_PT = 6.8 * 72
@@ -38,6 +48,13 @@ def _find_group_end(text: str, open_idx: int) -> int:
 
 
 def sanitize_math(tex: str) -> str:
+    # 0) normalize common MinerU/old-TeX constructs that texmath rejects or that
+    #    become supplementary-plane math italic glyphs unsupported by 16-bit MTEF.
+    tex = _IT_GREEK_RE.sub(lambda m: "\\" + m.group(1), tex)
+    tex = _VAR_CAP_RE.sub(lambda m: "\\" + m.group(1), tex)
+    tex = _CAL_BRACE_RE.sub(lambda m: "\\mathcal{" + m.group(1) + "}", tex)
+    tex = _CAL_RE.sub(lambda m: "\\mathcal{" + m.group(1) + "}", tex)
+    tex = re.sub(r"\\cfrac\b", r"\\frac", tex)
     # 1) remove equation number tags: \tag{...}, \tag*{...}
     tex = re.sub(r"\\tag\*?\s*\{[^{}]*\}", "", tex)
     # 2) unwrap formatting commands whose argument contains a backslash command

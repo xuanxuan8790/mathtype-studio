@@ -33,6 +33,34 @@ def text_of(el: etree._Element) -> str:
     return "".join(t.text or "" for t in el.iter(WQ + "t")).strip()
 
 
+def section_widths(sect: etree._Element | None, default_w_pt: float = 470.0) -> tuple[float, float]:
+    """Return (column_width_pt, text_width_pt) for a section."""
+    text_w = default_w_pt
+    cols = 1
+    space_pt = 0.0
+    if sect is not None:
+        pg_sz = sect.find(WQ + "pgSz")
+        pg_mar = sect.find(WQ + "pgMar")
+        if pg_sz is not None and pg_mar is not None:
+            try:
+                total = int(pg_sz.get(WQ + "w", "11906"))
+                left = int(pg_mar.get(WQ + "left", "1440"))
+                right = int(pg_mar.get(WQ + "right", "1440"))
+                if total - left - right > 0:
+                    text_w = (total - left - right) / 20.0
+            except Exception:
+                pass
+        cols_el = sect.find(WQ + "cols")
+        if cols_el is not None:
+            try:
+                cols = max(1, int(cols_el.get(WQ + "num", "1")))
+                space_pt = int(cols_el.get(WQ + "space", "720")) / 20.0
+            except Exception:
+                pass
+    col_w = (text_w - space_pt * (cols - 1)) / cols if cols > 1 else text_w
+    return col_w, text_w
+
+
 def text_run_sizes(el: etree._Element) -> Counter:
     counter: Counter = Counter()
     for run in el.iter(WQ + "r"):
@@ -139,7 +167,7 @@ class Normalizer:
                 self.files[key] = info["bytes"]
         return self.crop_cache[key]
 
-    def process_object(self, obj: etree._Element, factor: float, kind: str) -> None:
+    def process_object(self, obj: etree._Element, factor: float, kind: str, max_w_pt: float | None = None) -> None:
         shape = obj.find(f"{VQ}shape")
         if shape is None:
             return
@@ -176,6 +204,10 @@ class Normalizer:
             raw_h_pt = info["h"] * self.px_pt * factor
             if raw_h_pt > max_h_pt:
                 scale = max_h_pt / (info["h"] * self.px_pt)
+        if max_w_pt is not None:
+            raw_w_pt = info["w"] * self.px_pt * factor
+            if raw_w_pt > max_w_pt:
+                scale = min(scale, max_w_pt / (info["w"] * self.px_pt))
 
         w_pt = info["w"] * self.px_pt * scale
         h_pt = info["h"] * self.px_pt * scale
@@ -214,8 +246,31 @@ class Normalizer:
                     self.process_object(obj, factor, "table")
 
     def process_body(self, body: etree._Element) -> None:
+        # OOXML section break semantics: a paragraph carrying w:pPr/w:sectPr ends
+        # the preceding section; the body-level sectPr describes the final section.
+        # Width caps must use each section's column width (two-column layouts need
+        # display equations scaled down to stay inside a single column).
+        chunks: list[tuple[list[etree._Element], etree._Element | None]] = []
+        current: list[etree._Element] = []
+        for child in list(body):
+            if etree.QName(child).localname == "sectPr":
+                continue
+            current.append(child)
+            if etree.QName(child).localname == "p":
+                ppr = child.find(WQ + "pPr")
+                sect = ppr.find(WQ + "sectPr") if ppr is not None else None
+                if sect is not None:
+                    chunks.append((current, sect))
+                    current = []
+        if current:
+            chunks.append((current, body.find(WQ + "sectPr")))
+        for elements, sect in chunks:
+            col_w, text_w = section_widths(sect)
+            self._process_section_elements(elements, col_w, text_w)
+
+    def _process_section_elements(self, elements: list[etree._Element], col_w: float, text_w: float) -> None:
         in_algorithm = False
-        for child in body:
+        for child in elements:
             tag = etree.QName(child).localname
             if tag == "tbl":
                 self.process_table(child)
@@ -231,23 +286,30 @@ class Normalizer:
                     in_algorithm = False
                 continue
             text = text_of(child)
+            max_w = max(40.0, col_w - 6.0)
             if CAPTION_RE.match(text):
                 factor, kind = self.caption_size / self.base_size, "caption"
+                max_w = max(40.0, col_w - 4.0)
             else:
                 display = DISPLAY_RE.match(text)
                 if display and len(objects) == 1:
                     factor, kind = 1.0, "display_eq"
+                    # leave room for the right-aligned equation number
+                    max_w = max(40.0, col_w - 24.0)
                 elif ALGO_HEAD_RE.match(text):
                     in_algorithm = True
                     factor, kind = 1.0, "algorithm_caption"
+                    max_w = max(40.0, col_w - 4.0)
                 elif in_algorithm and ALGO_STEP_RE.match(text):
                     factor, kind = self.algorithm_size / self.base_size, "algorithm"
+                    max_w = max(40.0, col_w - 4.0)
                 else:
                     if in_algorithm:
                         in_algorithm = False
                     factor, kind = 1.0, "body"
+                    max_w = max(40.0, col_w - 6.0)
             for obj in objects:
-                self.process_object(obj, factor, kind)
+                self.process_object(obj, factor, kind, max_w_pt=max_w)
 
 
 def process_docx(
