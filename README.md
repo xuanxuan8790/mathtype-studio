@@ -13,12 +13,12 @@
   - 反向导出 LaTeX 校验可读性
   - 可选 Word 打开并导出 PDF 检查版面
 - LaTeX `.tex` / `.zip`：通过 `mathtype-rs docx` 直接生成 MathType 嵌入对象（可选 `school-thesis` 样张版式）
-- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路；Markdown 输出会先清洗 MinerU 常见不可解析 LaTeX（移除 `\tag{n}`、拆掉包裹希腊字母的 `\textit{...}`），含 HTML 表格时自动走 `Markdown→HTML(MathML)→DOCX` 两段转换，保留表格与公式；本机若存在 `E:\software\mineru\run_mineru.cmd` 会自动识别为 `mineru-local`
+- PDF：支持配置 PDF 前端命令模板（`{input}`、`{outputDir}`），前端输出 `.docx` / `.tex` / `.zip` / `.md` 均可自动接入后续转换链路；Markdown 输出会优先按 **期刊双栏版式**重建 Word（原页面尺寸、双栏 + 通栏图表切换、页眉页脚与期刊页码偏移、宋体/Times New Roman、标题/作者/摘要样式、居中公式与右对齐编号 `(1)…`、三线表、多子图排版、按原位置限宽插图），随后清除 MinerU 常见不可解析 LaTeX（移除 `\tag{n}`、拆掉包裹希腊字母的 `\textit{...}`）并转为 MathType OLE；本机若存在 `E:\software\mineru\run_mineru.cmd` 会自动识别为 `mineru-local`
 
 ## 运行环境
 
 - Windows 10/11 x64
-- Python 3.11（需要 `lxml`、`olefile`、`Pillow`、`pywin32`、`PyMuPDF`）
+- Python 3.11（需要 `lxml`、`olefile`、`Pillow`、`pywin32`、`PyMuPDF`、`python-docx`）
 - 打包应用内置 `mathtype-rs.exe`（v1.4.0）和转换脚本；从源码构建另需 Node/Tauri CLI（项目使用静态前端，无 npm 依赖）、Rust 与 MSVC Build Tools
 - Word 版面检查需要本机安装 Microsoft Word；缺少时自动跳过并保留结构/回读校验
 - LaTeX / Markdown 路线需要 Pandoc（`mathtype-rs` 内部调用）

@@ -1183,15 +1183,80 @@ fn convert_pdf(ctx: &Ctx, pdf_path: &Path, final_output: &Path) -> Result<Value,
             .pandoc
             .as_ref()
             .ok_or_else(|| "PDF 前端输出 Markdown，但未找到 Pandoc，无法转为 DOCX".to_string())?;
-        let omml_docx = ctx.work.join("pdf_omml.docx");
-        let md_dir = md.parent().unwrap_or(&frontend_dir);
-        let resource_path = format!("{};{}", md_dir.to_string_lossy(), frontend_dir.to_string_lossy());
-        let cleaned_md = ctx.work.join("pdf_cleaned.md");
-        let sanitize_args = vec![
+        let layout_docx = ctx.work.join("pdf_layout_omml.docx");
+        let build_args = vec![
+            "--md".to_string(),
             md.to_string_lossy().to_string(),
-            cleaned_md.to_string_lossy().to_string(),
+            "--pdf".to_string(),
+            pdf_path.to_string_lossy().to_string(),
+            "--output".to_string(),
+            layout_docx.to_string_lossy().to_string(),
+            "--pandoc".to_string(),
+            pandoc.to_string_lossy().to_string(),
         ];
-        let md_for_pandoc = match run_python_script(ctx, "sanitize_mineru_md.py", &sanitize_args, None) {
+        emit_progress(&ctx.app, 12, "按期刊双栏版式重建 Word");
+        let layout_result = run_python_script(ctx, "build_journal_docx.py", &build_args, None);
+        let layout_ok = match layout_result {
+            Ok(_) if layout_docx.is_file() => true,
+            Ok(_) => {
+                emit_log(
+                    &ctx.app,
+                    "warn",
+                    "期刊版式重建未生成输出，回退到通用 Markdown 转换",
+                );
+                false
+            }
+            Err(err) => {
+                emit_log(
+                    &ctx.app,
+                    "warn",
+                    format!("期刊版式重建失败（{err}），回退到通用 Markdown 转换"),
+                );
+                false
+            }
+        };
+        if layout_ok {
+            emit_log(
+                &ctx.app,
+                "info",
+                "已按期刊双栏版式生成论文 Word（双栏、页眉页脚、居中公式与编号、三线表）",
+            );
+            convert_docx_source(ctx, &layout_docx, final_output, "pdf-layout")?
+        } else {
+            convert_pdf_markdown_fallback(ctx, &md, pandoc, final_output)?
+        }
+    } else {
+        return Err(
+            "PDF 前端已运行，但输出目录中未找到 .docx / .tex / .zip / .md 文件".to_string(),
+        );
+    };
+    if let Some(obj) = summary.as_object_mut() {
+        obj.insert("pdf_frontend".to_string(), json!(template));
+    }
+    Ok(summary)
+}
+
+fn convert_pdf_markdown_fallback(
+    ctx: &Ctx,
+    md: &Path,
+    pandoc: &Path,
+    final_output: &Path,
+) -> Result<Value, String> {
+    let frontend_dir = ctx.work.join("pdf_frontend");
+    let omml_docx = ctx.work.join("pdf_omml.docx");
+    let md_dir = md.parent().unwrap_or(&frontend_dir);
+    let resource_path = format!(
+        "{};{}",
+        md_dir.to_string_lossy(),
+        frontend_dir.to_string_lossy()
+    );
+    let cleaned_md = ctx.work.join("pdf_cleaned.md");
+    let sanitize_args = vec![
+        md.to_string_lossy().to_string(),
+        cleaned_md.to_string_lossy().to_string(),
+    ];
+    let md_for_pandoc =
+        match run_python_script(ctx, "sanitize_mineru_md.py", &sanitize_args, None) {
             Ok(_) if cleaned_md.is_file() => cleaned_md.clone(),
             Ok(_) => md.to_path_buf(),
             Err(err) => {
@@ -1203,62 +1268,53 @@ fn convert_pdf(ctx: &Ctx, pdf_path: &Path, final_output: &Path) -> Result<Value,
                 md.to_path_buf()
             }
         };
-        let md_text = fs::read_to_string(&md_for_pandoc).unwrap_or_default();
-        if md_text.to_ascii_lowercase().contains("<table") {
-            emit_log(
-                &ctx.app,
-                "info",
-                "检测到 HTML 表格，使用 Markdown→HTML→DOCX 两段转换以保留表格与公式",
-            );
-            let mid_html = ctx.work.join("pdf_mid.html");
-            let args = vec![
-                md_for_pandoc.to_string_lossy().to_string(),
-                "-f".to_string(),
-                "markdown".to_string(),
-                "-t".to_string(),
-                "html5".to_string(),
-                "--mathml".to_string(),
-                "-s".to_string(),
-                "--resource-path".to_string(),
-                resource_path.clone(),
-                "-o".to_string(),
-                mid_html.to_string_lossy().to_string(),
-            ];
-            run_process(&ctx.app, pandoc, &args, None)?;
-            let mid_text = fs::read_to_string(&mid_html).unwrap_or_default();
-            let fixed_html = ctx.work.join("pdf_mid_fixed.html");
-            fs::write(&fixed_html, rewrite_html_img_dims(&mid_text))
-                .map_err(|e| format!("无法写入中间 HTML: {e}"))?;
-            let args2 = vec![
-                fixed_html.to_string_lossy().to_string(),
-                "-f".to_string(),
-                "html".to_string(),
-                "-o".to_string(),
-                omml_docx.to_string_lossy().to_string(),
-                "--resource-path".to_string(),
-                resource_path,
-            ];
-            run_process(&ctx.app, pandoc, &args2, None)?;
-        } else {
-            let args = vec![
-                md_for_pandoc.to_string_lossy().to_string(),
-                "-o".to_string(),
-                omml_docx.to_string_lossy().to_string(),
-                "--resource-path".to_string(),
-                resource_path,
-            ];
-            run_process(&ctx.app, pandoc, &args, None)?;
-        }
-        convert_docx_source(ctx, &omml_docx, final_output, "pdf-md")?
-    } else {
-        return Err(
-            "PDF 前端已运行，但输出目录中未找到 .docx / .tex / .zip / .md 文件".to_string(),
+    let md_text = fs::read_to_string(&md_for_pandoc).unwrap_or_default();
+    if md_text.to_ascii_lowercase().contains("<table") {
+        emit_log(
+            &ctx.app,
+            "info",
+            "检测到 HTML 表格，使用 Markdown→HTML→DOCX 两段转换以保留表格与公式",
         );
-    };
-    if let Some(obj) = summary.as_object_mut() {
-        obj.insert("pdf_frontend".to_string(), json!(template));
+        let mid_html = ctx.work.join("pdf_mid.html");
+        let args = vec![
+            md_for_pandoc.to_string_lossy().to_string(),
+            "-f".to_string(),
+            "markdown".to_string(),
+            "-t".to_string(),
+            "html5".to_string(),
+            "--mathml".to_string(),
+            "-s".to_string(),
+            "--resource-path".to_string(),
+            resource_path.clone(),
+            "-o".to_string(),
+            mid_html.to_string_lossy().to_string(),
+        ];
+        run_process(&ctx.app, pandoc, &args, None)?;
+        let mid_text = fs::read_to_string(&mid_html).unwrap_or_default();
+        let fixed_html = ctx.work.join("pdf_mid_fixed.html");
+        fs::write(&fixed_html, rewrite_html_img_dims(&mid_text))
+            .map_err(|e| format!("无法写入中间 HTML: {e}"))?;
+        let args2 = vec![
+            fixed_html.to_string_lossy().to_string(),
+            "-f".to_string(),
+            "html".to_string(),
+            "-o".to_string(),
+            omml_docx.to_string_lossy().to_string(),
+            "--resource-path".to_string(),
+            resource_path,
+        ];
+        run_process(&ctx.app, pandoc, &args2, None)?;
+    } else {
+        let args = vec![
+            md_for_pandoc.to_string_lossy().to_string(),
+            "-o".to_string(),
+            omml_docx.to_string_lossy().to_string(),
+            "--resource-path".to_string(),
+            resource_path,
+        ];
+        run_process(&ctx.app, pandoc, &args, None)?;
     }
-    Ok(summary)
+    convert_docx_source(ctx, &omml_docx, final_output, "pdf-md")
 }
 
 fn run_convert(app: &AppHandle, input: PathBuf, options: ConvertOptions) -> Result<ConvertResult, String> {
