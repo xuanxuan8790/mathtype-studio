@@ -1,7 +1,12 @@
 {
-  "version": "2026.12.29.1400",
+  "version": "2026.12.29.1455",
   "notes": "",
   "files": [
+    {
+      "path": "scripts/build_journal_docx.py",
+      "sha256": "658b9ab6eebe58d9ff59536193ee1345edf327541d21cda53eb0dee14d6ae5df",
+      "size": 49618
+    },
     {
       "path": "scripts/convert_docx.py",
       "sha256": "27f94f0186514ec90921443a52f533db3a57ffe023a13f8e537973d6b8be84a8",
