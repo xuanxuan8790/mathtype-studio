@@ -205,6 +205,45 @@ fn update_branch(config: &Value) -> String {
         .to_string()
 }
 
+fn update_proxy(config: &Value) -> Option<String> {
+    config
+        .get("updateProxy")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            env::var("HTTPS_PROXY")
+                .ok()
+                .or_else(|| env::var("https_proxy").ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+}
+
+fn build_update_client(config: &Value, timeout: Duration) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent("MathTypeStudio-Updater/0.2")
+        .timeout(timeout);
+    if let Some(proxy) = update_proxy(config) {
+        let proxy = reqwest::Proxy::all(&proxy).map_err(|e| format!("代理地址无效: {e}"))?;
+        builder = builder.proxy(proxy);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("初始化网络客户端失败: {e}"))
+}
+
+fn apply_updater_proxy(
+    mut builder: tauri_plugin_updater::UpdaterBuilder,
+    config: &Value,
+) -> Result<tauri_plugin_updater::UpdaterBuilder, String> {
+    if let Some(proxy) = update_proxy(config) {
+        let url: reqwest::Url = proxy.parse().map_err(|e| format!("代理地址无效: {e}"))?;
+        builder = builder.proxy(url);
+    }
+    Ok(builder)
+}
+
 fn sha256_hex(data: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data);
@@ -1357,11 +1396,7 @@ async fn check_updates(app: AppHandle) -> Result<UpdateStatus, String> {
 
     let raw_base = update_raw_base(&config);
     let branch = update_branch(&config);
-    let client = reqwest::Client::builder()
-        .user_agent("MathTypeStudio-Updater/0.2")
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
+    let client = build_update_client(&config, Duration::from_secs(20))?;
 
     let mut runtime_error = None;
     let mut runtime_update_available = false;
@@ -1430,11 +1465,15 @@ async fn check_updates(app: AppHandle) -> Result<UpdateStatus, String> {
     let mut app_notes = None;
     let mut app_date = None;
     match endpoint.parse::<reqwest::Url>() {
-        Ok(url) => match app
-            .updater_builder()
-            .timeout(Duration::from_secs(12))
-            .endpoints(vec![url])
-        {
+        Ok(url) => match apply_updater_proxy(
+            app.updater_builder().timeout(Duration::from_secs(12)),
+            &config,
+        )
+        .and_then(|builder| {
+            builder
+                .endpoints(vec![url])
+                .map_err(|e| format!("配置更新地址失败: {e}"))
+        }) {
             Ok(builder) => match builder.build() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
@@ -1483,11 +1522,7 @@ async fn apply_runtime_update(app: AppHandle) -> Result<RuntimeUpdateResult, Str
         .ok_or_else(|| "请先在“设置”中填写有效的 GitHub 仓库（owner/repo）".to_string())?;
     let raw_base = update_raw_base(&config);
     let branch = update_branch(&config);
-    let client = reqwest::Client::builder()
-        .user_agent("MathTypeStudio-Updater/0.2")
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
+    let client = build_update_client(&config, Duration::from_secs(120))?;
     let manifest_url = format!("{raw_base}/{repo}/{branch}/updates/runtime-manifest.json");
     let remote: Value = client
         .get(&manifest_url)
@@ -1594,13 +1629,14 @@ async fn install_app_update(app: AppHandle) -> Result<(), String> {
     let url: reqwest::Url = endpoint
         .parse()
         .map_err(|e| format!("更新地址无效: {e}"))?;
-    let updater = app
-        .updater_builder()
-        .timeout(Duration::from_secs(30))
-        .endpoints(vec![url])
-        .map_err(|e| format!("配置更新地址失败: {e}"))?
-        .build()
-        .map_err(|e| format!("初始化更新器失败: {e}"))?;
+    let updater = apply_updater_proxy(
+        app.updater_builder().timeout(Duration::from_secs(30)),
+        &config,
+    )?
+    .endpoints(vec![url])
+    .map_err(|e| format!("配置更新地址失败: {e}"))?
+    .build()
+    .map_err(|e| format!("初始化更新器失败: {e}"))?;
     let update = updater
         .check()
         .await

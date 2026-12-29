@@ -9,7 +9,7 @@
     file: null,
     path: null,
     runtime: null,
-    config: { pdfCommand: "", updateRepo: "" },
+    config: { pdfCommand: "", updateRepo: "", updateProxy: "" },
     converting: false,
     updating: false,
     updateStatus: null,
@@ -52,6 +52,7 @@
     cancelSettingsBtn: $("cancel-settings-btn"),
     saveSettingsBtn: $("save-settings-btn"),
     cfgUpdateRepo: $("cfg-update-repo"),
+    cfgUpdateProxy: $("cfg-update-proxy"),
     updateBtn: $("update-btn"),
     updateDot: $("update-dot"),
     updateModal: $("update-modal"),
@@ -230,9 +231,11 @@
       state.config = {
         pdfCommand: cfg?.pdfCommand || "",
         updateRepo: cfg?.updateRepo || "",
+        updateProxy: cfg?.updateProxy || "",
       };
       els.cfgPdfCommand.value = state.config.pdfCommand;
       els.cfgUpdateRepo.value = state.config.updateRepo;
+      els.cfgUpdateProxy.value = state.config.updateProxy;
     } catch (err) {
       appendLog({ level: "warn", message: `读取设置失败：${err}` });
     }
@@ -441,6 +444,7 @@
   function openSettings() {
     els.cfgPdfCommand.value = state.config.pdfCommand || "";
     els.cfgUpdateRepo.value = state.config.updateRepo || "";
+    els.cfgUpdateProxy.value = state.config.updateProxy || "";
     renderRuntimeDetails(state.runtime);
     els.settingsModal.classList.remove("hidden");
   }
@@ -454,6 +458,7 @@
       ...state.config,
       pdfCommand: els.cfgPdfCommand.value.trim(),
       updateRepo: els.cfgUpdateRepo.value.trim(),
+      updateProxy: els.cfgUpdateProxy.value.trim(),
     };
     try {
       await invoke("save_config", { config });
