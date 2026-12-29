@@ -212,9 +212,9 @@ fn update_branch(config: &Value) -> String {
         .to_string()
 }
 
-fn update_proxy(config: &Value) -> Option<String> {
+fn update_route(config: &Value) -> Option<String> {
     config
-        .get("updateProxy")
+        .get("networkRoute")
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -231,9 +231,9 @@ fn build_update_client(config: &Value, timeout: Duration) -> Result<reqwest::Cli
     let mut builder = reqwest::Client::builder()
         .user_agent("MathTypeStudio-Updater/0.2")
         .timeout(timeout);
-    if let Some(proxy) = update_proxy(config) {
-        let proxy = reqwest::Proxy::all(&proxy).map_err(|e| format!("代理地址无效: {e}"))?;
-        builder = builder.proxy(proxy);
+    if let Some(route) = update_route(config) {
+        let route = reqwest::Proxy::all(&route).map_err(|e| format!("更新网络配置无效: {e}"))?;
+        builder = builder.proxy(route);
     }
     builder
         .build()
@@ -244,8 +244,8 @@ fn apply_updater_proxy(
     mut builder: tauri_plugin_updater::UpdaterBuilder,
     config: &Value,
 ) -> Result<tauri_plugin_updater::UpdaterBuilder, String> {
-    if let Some(proxy) = update_proxy(config) {
-        let url: reqwest::Url = proxy.parse().map_err(|e| format!("代理地址无效: {e}"))?;
+    if let Some(route) = update_route(config) {
+        let url: reqwest::Url = route.parse().map_err(|e| format!("更新网络配置无效: {e}"))?;
         builder = builder.proxy(url);
     }
     Ok(builder)
@@ -514,7 +514,7 @@ fn load_config(app: &AppHandle) -> Value {
             }
         }
     }
-    json!({ "pdfCommand": "", "updateRepo": "", "updateProxy": "" })
+    json!({ "pdfCommand": "", "updateRepo": "", "networkRoute": "" })
 }
 
 fn collect_runtime_info(app: &AppHandle) -> RuntimeInfo {

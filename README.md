@@ -71,7 +71,7 @@ mineru -p "{input}" -o "{outputDir}"
      - `TAURI_SIGNING_PRIVATE_KEY`：填入 `mathtype-studio.key` 文件的完整内容
      - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：如果密钥无口令可留空或不建
    - 如果以后重新生成密钥（`cargo tauri signer generate -w <路径>`），需要同步更新 `tauri.conf.json` 里的 `pubkey` 和 GitHub Secret。
-3. 打开软件 → 右上角设置 → 填写 **GitHub 仓库（owner/repo）** → 保存。若本机访问 `github.com` 不稳定，可在同一设置页填写 **更新代理**（例如 `http://127.0.0.1:3128`），仅用于更新检查与下载。
+3. 打开软件 → 右上角设置 → 填写 **GitHub 仓库（owner/repo）** → 保存。
 
 ### 以后怎么提交更新
 
