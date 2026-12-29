@@ -1,11 +1,11 @@
 {
-  "version": "2026.12.29.1455",
+  "version": "2026.12.29.1523",
   "notes": "",
   "files": [
     {
       "path": "scripts/build_journal_docx.py",
-      "sha256": "658b9ab6eebe58d9ff59536193ee1345edf327541d21cda53eb0dee14d6ae5df",
-      "size": 49618
+      "sha256": "f4dd70a54d1ae54250efdcf9180c644cb7873344e46845565a057f7b6f457c00",
+      "size": 57444
     },
     {
       "path": "scripts/convert_docx.py",
@@ -34,13 +34,13 @@
     },
     {
       "path": "scripts/sanitize_mineru_md.py",
-      "sha256": "3c45403770bc505f387ac592706dcb672715438be63bf54bcccf03eb37cd1afd",
-      "size": 4887
+      "sha256": "9d2aa1d5ecde41be044acf9fbe064fbd997897fe45d65e9e565ba7dc87a24273",
+      "size": 5890
     },
     {
       "path": "scripts/scale_previews.py",
-      "sha256": "c7ef7956bbe8b1475735fc979e6df3b400271d5c5034eda4f2a538a02be028cd",
-      "size": 12765
+      "sha256": "0f786c9394c67d299a799ccea6016eba15fe53ddc9eca58f6e17daa58d186d3e",
+      "size": 15728
     },
     {
       "path": "scripts/verify_mathtype.py",
