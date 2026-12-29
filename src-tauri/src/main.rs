@@ -1414,21 +1414,8 @@ async fn check_updates(app: AppHandle) -> Result<UpdateStatus, String> {
                             .get("version")
                             .and_then(|v| v.as_str())
                             .map(String::from);
-                        let local_map: Vec<(String, String)> = local_runtime
-                            .as_ref()
-                            .and_then(|v| v.get("files"))
-                            .and_then(|v| v.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|f| {
-                                        Some((
-                                            f.get("path")?.as_str()?.to_string(),
-                                            f.get("sha256")?.as_str()?.to_lowercase(),
-                                        ))
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let active_scripts = resolve_scripts_dir(&app);
+                        let active_converter = resolve_mathtype_rs(&app);
                         if let Some(files) = remote.get("files").and_then(|v| v.as_array()) {
                             for file in files {
                                 let path = file
@@ -1441,9 +1428,24 @@ async fn check_updates(app: AppHandle) -> Result<UpdateStatus, String> {
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_lowercase();
-                                let same = local_map
-                                    .iter()
-                                    .any(|(p, s)| *p == path && *s == sha);
+                                let local_path: Option<PathBuf> = if let Some(rel) =
+                                    path.strip_prefix("scripts/")
+                                {
+                                    active_scripts.as_ref().map(|dir| dir.join(rel))
+                                } else if let Some(rel) = path.strip_prefix("bin/") {
+                                    active_converter.as_ref().filter(|p| {
+                                        p.file_name()
+                                            .and_then(|n| n.to_str())
+                                            .map(|n| n.eq_ignore_ascii_case(rel))
+                                            == Some(true)
+                                    }).cloned()
+                                } else {
+                                    None
+                                };
+                                let same = local_path
+                                    .and_then(|p| fs::read(p).ok())
+                                    .map(|bytes| sha256_hex(&bytes) == sha)
+                                    .unwrap_or(false);
                                 if !same {
                                     runtime_changed_files.push(path);
                                 }
