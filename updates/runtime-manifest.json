@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.29.1130",
+  "version": "2026.12.29.1400",
   "notes": "",
   "files": [
     {
@@ -26,6 +26,11 @@
       "path": "scripts/render_and_check.py",
       "sha256": "8c1b2b18f9ea32e69c95dab7b8e13323cf73cc2c9299547e6081c7a932365c85",
       "size": 6214
+    },
+    {
+      "path": "scripts/sanitize_mineru_md.py",
+      "sha256": "3c45403770bc505f387ac592706dcb672715438be63bf54bcccf03eb37cd1afd",
+      "size": 4887
     },
     {
       "path": "scripts/scale_previews.py",
