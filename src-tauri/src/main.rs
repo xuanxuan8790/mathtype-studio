@@ -154,11 +154,18 @@ fn emit_update_progress(app: &AppHandle, percent: u32, label: &str) {
     );
 }
 
-fn runtime_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_data_dir()
-        .unwrap_or_else(|_| env::temp_dir().join("MathTypeStudio"))
-        .join("runtime")
+fn user_data_root() -> PathBuf {
+    if let Ok(appdata) = env::var("APPDATA") {
+        return PathBuf::from(appdata).join("MathTypeStudio");
+    }
+    if let Ok(home) = env::var("USERPROFILE") {
+        return PathBuf::from(home).join(".mathtype-studio");
+    }
+    env::temp_dir().join("MathTypeStudio")
+}
+
+fn runtime_dir(_app: &AppHandle) -> PathBuf {
+    user_data_root().join("runtime")
 }
 
 fn normalize_repo(input: &str) -> Option<String> {
@@ -338,6 +345,9 @@ fn resolve_scripts_dir(app: &AppHandle) -> Option<PathBuf> {
         candidates.push(PathBuf::from(explicit));
     }
     candidates.push(runtime_dir(app).join("scripts"));
+    if let Ok(legacy) = app.path().app_data_dir() {
+        candidates.push(legacy.join("runtime").join("scripts"));
+    }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("resources").join("scripts"));
@@ -377,6 +387,12 @@ fn resolve_mathtype_rs(app: &AppHandle) -> Option<PathBuf> {
     let runtime_bin = runtime_dir(app).join("bin").join("mathtype-rs.exe");
     if runtime_bin.is_file() {
         return Some(runtime_bin);
+    }
+    if let Ok(legacy) = app.path().app_data_dir() {
+        let legacy_bin = legacy.join("runtime").join("bin").join("mathtype-rs.exe");
+        if legacy_bin.is_file() {
+            return Some(legacy_bin);
+        }
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -464,25 +480,41 @@ fn detect_pdf_clis() -> Vec<(String, String)> {
             "docling --from pdf --to md --output \"{outputDir}\" \"{input}\"",
         ),
     ];
-    defs.iter()
+    let mut found: Vec<(String, String)> = defs
+        .iter()
         .filter(|(name, _)| which(name).is_some())
         .map(|(name, template)| (name.to_string(), template.to_string()))
-        .collect()
+        .collect();
+    if Path::new(r"E:\software\mineru\run_mineru.cmd").is_file() {
+        found.push((
+            "mineru-local".to_string(),
+            "cmd /c \"E:\\software\\mineru\\run_mineru.cmd\" \"{input}\" \"{outputDir}\"".to_string(),
+        ));
+    }
+    found
 }
 
-fn config_path(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_config_dir()
-        .unwrap_or_else(|_| env::temp_dir().join("MathTypeStudio"))
-        .join("config.json")
+fn config_path(_app: &AppHandle) -> PathBuf {
+    user_data_root().join("config.json")
 }
 
 fn load_config(app: &AppHandle) -> Value {
     let path = config_path(app);
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| json!({ "pdfCommand": "" }))
+    if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(value) = serde_json::from_str(&text) {
+            return value;
+        }
+    }
+    // 兼容旧版本目录（升级安装不丢失设置）
+    if let Ok(legacy_dir) = app.path().app_config_dir() {
+        let legacy = legacy_dir.join("config.json");
+        if let Ok(text) = fs::read_to_string(legacy) {
+            if let Ok(value) = serde_json::from_str(&text) {
+                return value;
+            }
+        }
+    }
+    json!({ "pdfCommand": "", "updateRepo": "", "updateProxy": "" })
 }
 
 fn collect_runtime_info(app: &AppHandle) -> RuntimeInfo {

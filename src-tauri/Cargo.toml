@@ -1,6 +1,6 @@
 [package]
 name = "mathtype-studio"
-version = "0.2.3"
+version = "0.2.4"
 description = "Local drag-and-drop MathType OLE converter for DOCX, LaTeX and PDF"
 authors = ["MathType Studio"]
 edition = "2021"
