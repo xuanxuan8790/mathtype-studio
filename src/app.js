@@ -415,6 +415,7 @@
   }
 
   function showError(message) {
+    const pdfHint = /PDF 解析前端|PDF 前端/.test(message);
     els.resultCard.className = "result-card error";
     els.resultCard.innerHTML = `
       <div class="result-head">
@@ -425,10 +426,16 @@
             <div class="result-subtitle">请查看下方日志或根据提示调整后重试</div>
           </div>
         </div>
+        ${
+          pdfHint
+            ? '<div class="result-actions"><button class="result-btn primary" data-action="open-pdf-settings">配置 PDF 前端</button></div>'
+            : ""
+        }
       </div>
       <pre class="result-error-detail">${escapeHtml(message)}</pre>
     `;
     els.resultCard.classList.remove("hidden");
+    els.resultCard.querySelector('[data-action="open-pdf-settings"]')?.addEventListener("click", openSettings);
   }
 
   function openSettings() {
